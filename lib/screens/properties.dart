@@ -1,5 +1,8 @@
 
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'add_property.dart';
 
 import 'owner_dashboard.dart';
 import 'manage_bookings.dart';
@@ -40,37 +43,7 @@ static const Color pendingColor = Color(0xFF991B1B);
     'Rented',
   ];
 
-  final List<Map<String, dynamic>> _propertyList = [
-    {
-      'title': 'The Aura – Luxury Loft',
-      'price': '₹4,250',
-      'location': 'Grand Avenue, Downtown, NYC',
-      'beds': '3 Bed',
-      'baths': '2 Bath',
-      'area': '1,450 sq.ft.',
-      'id': 'RE-40592',
-      'posted': 'Oct 12',
-      'status': 'Active',
-      'rating': '4.9',
-      'tag': 'Furnished',
-      'image': property1,
-    },
-    {
-      'title': 'Harbor View Penthouse',
-      'price': '₹5,800',
-      'location': 'Seaport District, Boston',
-      'beds': '4 Bed',
-      'baths': '3 Bath',
-      'area': '2,100 sq.ft.',
-      'id': 'RE-40593',
-      'posted': 'Oct 10',
-      'status': 'Rented',
-      'rating': '4.8',
-      'tag': 'Premium',
-      'image': property2,
-    },
-  ];
-
+  
   @override
   void dispose() {
     _searchController.dispose();
@@ -90,34 +63,63 @@ static const Color pendingColor = Color(0xFF991B1B);
     }
   }
 
-  List<Map<String, dynamic>> get _filteredProperties {
-    final query = _searchController.text.toLowerCase().trim();
+  List<Map<String, dynamic>> _filterProperties(
+  List<Map<String, dynamic>> properties,
+) {
+  final query = _searchController.text.toLowerCase().trim();
 
-    return _propertyList.where((property) {
-      final matchesTab = _selectedTab == 0 ||
-          property['status'] == _tabs[_selectedTab];
+  return properties.where((property) {
+    final status = property['status']?.toString() ?? 'Pending';
 
-      final matchesSearch = query.isEmpty ||
-          property['title']
-              .toString()
-              .toLowerCase()
-              .contains(query) ||
-          property['location']
-              .toString()
-              .toLowerCase()
-              .contains(query) ||
-          property['id']
-              .toString()
-              .toLowerCase()
-              .contains(query) ||
-          property['status']
-              .toString()
-              .toLowerCase()
-              .contains(query);
+    final matchesTab = _selectedTab == 0 ||
+        status == _tabs[_selectedTab];
 
-      return matchesTab && matchesSearch;
-    }).toList();
-  }
+    final matchesSearch = query.isEmpty ||
+        property['title']
+            .toString()
+            .toLowerCase()
+            .contains(query) ||
+        property['location']
+            .toString()
+            .toLowerCase()
+            .contains(query) ||
+        property['id']
+            .toString()
+            .toLowerCase()
+            .contains(query) ||
+        status.toLowerCase().contains(query);
+
+    return matchesTab && matchesSearch;
+  }).toList();
+}
+
+Map<String, dynamic> _convertProperty(
+  QueryDocumentSnapshot<Map<String, dynamic>> doc,
+) {
+  final data = doc.data();
+
+  final createdAt = data['createdAt'];
+  final posted = createdAt is Timestamp
+      ? '${createdAt.toDate().day}/${createdAt.toDate().month}/${createdAt.toDate().year}'
+      : 'Date unavailable';
+
+  return {
+    'title': data['propertyName'] ?? 'Untitled Property',
+    'price': '₹${data['rent'] ?? 0}',
+    'location': data['location'] ?? 'Location unavailable',
+    'beds': '${data['bedrooms'] ?? 0} Bed',
+    'baths': '${data['bathrooms'] ?? 0} Bath',
+    'area': '${data['area'] ?? 0} sq.ft.',
+    'id': doc.id,
+    'posted': posted,
+    'status': data['status'] ?? 'Pending',
+    'rating': (data['rating'] ?? 0).toString(),
+    'tag': data['furnished'] == true ? 'Furnished' : 'Unfurnished',
+    'image': data['image'] == 'property2'
+    ? property2
+    : property1,
+  };
+}
 
   void _showMessage(String message) {
     ScaffoldMessenger.of(context).showSnackBar(
@@ -246,45 +248,76 @@ static const Color pendingColor = Color(0xFF991B1B);
     );
   }
 
-  Widget _buildSummary() {
-    return GridView.count(
-      crossAxisCount: 2,
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      mainAxisSpacing: 12,
-      crossAxisSpacing: 12,
+ Widget _buildSummary() {
+  return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+    stream: FirebaseFirestore.instance
+        .collection('properties')
+        .where(
+          'ownerId',
+          isEqualTo: FirebaseAuth.instance.currentUser!.uid,
+        )
+        .snapshots(),
+    builder: (context, snapshot) {
+      if (snapshot.connectionState == ConnectionState.waiting) {
+        return const Center(
+          child: CircularProgressIndicator(),
+        );
+      }
 
-      // Fixed: increased card height to prevent bottom overflow.
-      childAspectRatio: 1.25,
+      if (snapshot.hasError) {
+        return const Text('Unable to load property statistics');
+      }
 
-      children: [
-        _summaryCard(
-          'Total Properties',
-          '24',
-          Icons.apartment,
-          primaryColor,
-        ),
-        _summaryCard(
-          'Active',
-          '18',
-          Icons.verified_outlined,
-          primaryColor,
-        ),
-        _summaryCard(
-          'Rented',
-          '12',
-          Icons.key_outlined,
-          rentedColor,
-        ),
-        _summaryCard(
-          'Pending',
-          '06',
-          Icons.hourglass_empty,
-          pendingColor,
-        ),
-      ],
-    );
-  }
+      final docs = snapshot.data?.docs ?? [];
+
+      final total = docs.length;
+      final active = docs.where(
+        (doc) => doc.data()['status'] == 'Active',
+      ).length;
+      final rented = docs.where(
+        (doc) => doc.data()['status'] == 'Rented',
+      ).length;
+      final pending = docs.where(
+        (doc) => doc.data()['status'] == 'Pending',
+      ).length;
+
+      return GridView.count(
+        crossAxisCount: 2,
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        mainAxisSpacing: 12,
+        crossAxisSpacing: 12,
+        childAspectRatio: 1.25,
+        children: [
+          _summaryCard(
+            'Total Properties',
+            total.toString(),
+            Icons.apartment,
+            primaryColor,
+          ),
+          _summaryCard(
+            'Active',
+            active.toString(),
+            Icons.verified_outlined,
+            primaryColor,
+          ),
+          _summaryCard(
+            'Rented',
+            rented.toString(),
+            Icons.key_outlined,
+            rentedColor,
+          ),
+          _summaryCard(
+            'Pending',
+            pending.toString(),
+            Icons.hourglass_empty,
+            pendingColor,
+          ),
+        ],
+      );
+    },
+  );
+}
 
   // ================= SEARCH AND FILTER =================
 
@@ -669,9 +702,16 @@ static const Color pendingColor = Color(0xFF991B1B);
                     children: [
                       Expanded(
                         child: ElevatedButton.icon(
-                          onPressed: () {
-                            
-                          },
+                         onPressed: () {
+  Navigator.push(
+    context,
+    MaterialPageRoute(
+      builder: (context) => addproperty(
+        propertyId: property['id'],
+      ),
+    ),
+  );
+},
                           style: ElevatedButton.styleFrom(
                             backgroundColor: primaryColor,
                             foregroundColor: Colors.white,
@@ -862,6 +902,49 @@ static const Color pendingColor = Color(0xFF991B1B);
     );
   }
 
+  Future<void> _deleteProperty(
+  Map<String, dynamic> property,
+) async {
+  final confirm = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      title: const Text('Delete Property?'),
+      content: Text(
+        'Are you sure you want to delete ${property['title']}?',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(dialogContext, false),
+          child: const Text('Cancel'),
+        ),
+        ElevatedButton(
+          onPressed: () => Navigator.pop(dialogContext, true),
+          style: ElevatedButton.styleFrom(
+            backgroundColor: Colors.red,
+            foregroundColor: Colors.white,
+          ),
+          child: const Text('Delete'),
+        ),
+      ],
+    ),
+  );
+
+  if (confirm != true) return;
+
+  try {
+    await FirebaseFirestore.instance
+        .collection('properties')
+        .doc(property['id'])
+        .delete();
+
+    if (!mounted) return;
+    _showMessage('Property deleted successfully.');
+  } catch (e) {
+    if (!mounted) return;
+    _showMessage('Unable to delete property.');
+  }
+}
+
   void _showPropertyOptions(Map<String, dynamic> property) {
     showModalBottomSheet(
       context: context,
@@ -893,19 +976,42 @@ static const Color pendingColor = Color(0xFF991B1B);
                 _showMessage('Share: ${property['title']}');
               },
             ),
+
             ListTile(
-              leading: const Icon(
-                Icons.edit_outlined,
-                color: primaryColor,
-              ),
-              title: const Text('Edit Listing'),
-              onTap: () {
-                Navigator.pop(sheetContext);
-                _showMessage(
-                  'Edit Listing: ${property['title']}',
-                );
-              },
-            ),
+  leading: const Icon(
+    Icons.edit_outlined,
+    color: primaryColor,
+  ),
+  title: const Text('Edit Listing'),
+  onTap: () {
+    Navigator.pop(sheetContext);
+
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => addproperty(
+          propertyId: property['id'],
+        ),
+      ),
+    );
+  },
+),
+            ListTile(
+  leading: const Icon(
+    Icons.delete_outline,
+    color: Colors.red,
+  ),
+
+  
+  title: const Text(
+    'Delete Property',
+    style: TextStyle(color: Colors.red),
+  ),
+  onTap: () {
+    Navigator.pop(sheetContext);
+    _deleteProperty(property);
+  },
+),
           ],
         ),
       ),
@@ -1053,7 +1159,6 @@ static const Color pendingColor = Color(0xFF991B1B);
 
   @override
   Widget build(BuildContext context) {
-    final filteredProperties = _filteredProperties;
 
     return Scaffold(
       backgroundColor: backgroundColor,
@@ -1077,44 +1182,52 @@ static const Color pendingColor = Color(0xFF991B1B);
                     _buildFilterChips(),
                     const SizedBox(height: 20),
 
-                    if (filteredProperties.isEmpty)
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.all(28),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(color: borderColor),
-                        ),
-                        child: const Column(
-                          children: [
-                            Icon(
-                              Icons.search_off,
-                              size: 42,
-                              color: secondaryColor,
-                            ),
-                            SizedBox(height: 10),
-                            Text(
-                              'No properties found',
-                              style: TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w600,
-                                color: textColor,
-                              ),
-                            ),
-                            SizedBox(height: 4),
-                            Text(
-                              'Try another search or status filter.',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                color: secondaryColor,
-                              ),
-                            ),
-                          ],
-                        ),
-                      )
-                    else
-                      ...filteredProperties.map(_buildPropertyCard),
+                    StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+  stream: FirebaseFirestore.instance
+      .collection('properties')
+      .where(
+        'ownerId',
+        isEqualTo: FirebaseAuth.instance.currentUser!.uid,
+      )
+      .snapshots(),
+  builder: (context, snapshot) {
+    if (snapshot.connectionState == ConnectionState.waiting) {
+      return const Center(
+        child: CircularProgressIndicator(),
+      );
+    }
+
+    if (snapshot.hasError) {
+      return const Center(
+        child: Text('Unable to load properties'),
+      );
+    }
+
+    if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
+      return const Center(
+        child: Text('No properties found'),
+      );
+    }
+
+    final properties = snapshot.data!.docs
+        .map(_convertProperty)
+        .toList();
+
+    final filteredProperties = _filterProperties(properties);
+
+    if (filteredProperties.isEmpty) {
+      return const Center(
+        child: Text('No properties found'),
+      );
+    }
+
+    return Column(
+      children: filteredProperties
+          .map(_buildPropertyCard)
+          .toList(),
+    );
+  },
+),
                   ],
                 ),
               ),

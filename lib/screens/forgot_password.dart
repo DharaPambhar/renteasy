@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 
 import 'owner_login.dart';
 
@@ -21,17 +22,20 @@ class _ForgotPasswordState extends State<ForgotPassword> {
     super.dispose();
   }
 
-  Future<void> _sendResetLink() async {
-    if (!_formKey.currentState!.validate()) {
-      return;
-    }
+  
+Future<void> _sendResetLink() async {
+  if (!_formKey.currentState!.validate()) {
+    return;
+  }
 
-    setState(() {
-      _isLoading = true;
-    });
+  setState(() {
+    _isLoading = true;
+  });
 
-    // Static simulation - no Firebase/backend
-    await Future.delayed(const Duration(milliseconds: 800));
+  try {
+    await FirebaseAuth.instance.sendPasswordResetEmail(
+      email: _emailController.text.trim(),
+    );
 
     if (!mounted) return;
 
@@ -41,45 +45,79 @@ class _ForgotPasswordState extends State<ForgotPassword> {
 
     showDialog(
       context: context,
-      builder: (context) {
-        return AlertDialog(
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-          ),
-          title: const Text(
-            'Reset Link Sent',
-            style: TextStyle(
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-          content: const Text(
-            'A password reset link has been sent to your registered email address. Please check your inbox.',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () {
-                Navigator.pop(context);
-
-                Navigator.pushReplacement(
-                  context,
-                  MaterialPageRoute(
-                    builder: (context) => const ownerlogin(),
-                  ),
-                );
-              },
-              child: const Text(
-                'Back to Login',
-                style: TextStyle(
-                  color: Color(0xFF2563EB),
-                  fontWeight: FontWeight.w600,
+      builder: (context) => AlertDialog(
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+        ),
+        title: const Text(
+          'Reset Link Sent',
+          style: TextStyle(fontWeight: FontWeight.bold),
+        ),
+        content: const Text(
+          'Password reset email sent. Please check your inbox.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Navigator.pop(context);
+              Navigator.pushReplacement(
+                context,
+                MaterialPageRoute(
+                  builder: (context) => const ownerlogin(),
                 ),
+              );
+            },
+            child: const Text(
+              'Back to Login',
+              style: TextStyle(
+                color: Color(0xFF2563EB),
+                fontWeight: FontWeight.w600,
               ),
             ),
-          ],
-        );
-      },
+          ),
+        ],
+      ),
+    );
+  } on FirebaseAuthException catch (e) {
+    if (!mounted) return;
+
+    setState(() {
+      _isLoading = false;
+    });
+
+    String message;
+
+    switch (e.code) {
+      case 'user-not-found':
+        message = 'No account found with this email.';
+        break;
+      case 'invalid-email':
+        message = 'Invalid email address.';
+        break;
+      case 'too-many-requests':
+        message = 'Too many attempts. Try again later.';
+        break;
+      default:
+        message = e.message ?? 'Unable to send reset email.';
+    }
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+  } catch (e) {
+    if (!mounted) return;
+
+    setState(() {
+      _isLoading = false;
+    });
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Something went wrong. Please try again.'),
+      ),
     );
   }
+}
 
   @override
   Widget build(BuildContext context) {

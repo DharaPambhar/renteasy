@@ -1,5 +1,7 @@
 
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 
 import 'owner_dashboard.dart';
 import 'properties.dart';
@@ -31,57 +33,133 @@ class _managebookingsState extends State<managebookings> {
 
   String _selectedFilter = 'All';
 
-  final List<Map<String, dynamic>> _bookings = [
-    {
-      'name': 'Alex Rivera',
-      'property': 'Skyline Vista Penthouse',
-      'location': 'Downtown Core',
-      'price': '₹3,200',
-      'id': '#RE-92841',
-      'date': 'Oct 24, 2026',
-      'duration': '12 Months',
-      'guests': '2 Adults',
-      'status': 'Pending',
-      'image': property1,
-      'profile': alex,
-      'phone': '+1 (555) 0123',
-      'verified': true,
-      'depositPaid': false,
-    },
-    {
-      'name': 'Sarah Jenkins',
-      'property': 'The Loft at 5th Ave',
-      'location': 'Midtown East',
-      'price': '₹2,850',
-      'id': '#RE-92842',
-      'date': 'Nov 01, 2026',
-      'duration': '12 Months',
-      'guests': '2 Adults',
-      'status': 'Confirmed',
-      'image': property2,
-      'profile': sarah,
-      'phone': '+1 (555) 9876',
-      'verified': true,
-      'depositPaid': true,
-    },
-  ];
+final FirebaseFirestore _firestore = FirebaseFirestore.instance;
+final FirebaseAuth _auth = FirebaseAuth.instance;
 
-  List<Map<String, dynamic>> get _filteredBookings {
-    final query = _searchController.text.toLowerCase().trim();
+String? get _ownerId => _auth.currentUser?.uid;
 
-    return _bookings.where((booking) {
-      final matchesSearch =
-          booking['name'].toString().toLowerCase().contains(query) ||
-          booking['property'].toString().toLowerCase().contains(query) ||
-          booking['id'].toString().toLowerCase().contains(query);
+Stream<QuerySnapshot<Map<String, dynamic>>> get _bookingStream {
+  final ownerId = _ownerId;
 
-      final matchesFilter = _selectedFilter == 'All' ||
-          booking['status'].toString() == _selectedFilter;
-
-      return matchesSearch && matchesFilter;
-    }).toList();
+  if (ownerId == null) {
+    return const Stream.empty();
   }
 
+  return _firestore
+      .collection('booking')
+      .where('ownerId', isEqualTo: ownerId)
+      .snapshots();
+}
+
+List<Map<String, dynamic>> _filteredBookings(
+    List<Map<String, dynamic>> bookings) {
+  final query = _searchController.text.toLowerCase().trim();
+
+  return bookings.where((booking) {
+    final matchesSearch =
+        booking['name'].toString().toLowerCase().contains(query) ||
+        booking['property'].toString().toLowerCase().contains(query) ||
+        booking['id'].toString().toLowerCase().contains(query);
+
+    final matchesFilter = _selectedFilter == 'All' ||
+        booking['status'].toString() == _selectedFilter;
+
+    return matchesSearch && matchesFilter;
+  }).toList();
+}
+
+
+Future<Map<String, dynamic>> _convertBooking(
+    QueryDocumentSnapshot<Map<String, dynamic>> doc) async {
+  final data = doc.data();
+
+  // Get Property ID from Booking
+  final propertyId =
+      (data['propertyId'] ?? '').toString().trim();
+
+  Map<String, dynamic> propertyData = {};
+
+  // Fetch Property Details from Firestore
+  if (propertyId.isNotEmpty) {
+    final propertyDoc = await _firestore
+        .collection('properties')
+        .doc(propertyId)
+        .get();
+
+    if (propertyDoc.exists) {
+      propertyData = propertyDoc.data() ?? {};
+    }
+  }
+
+  // Booking Date
+  final timestamp = data['createdAt'];
+  final scheduledDate = data['scheduledDate'];
+
+  final date = scheduledDate is Timestamp
+      ? scheduledDate.toDate()
+      : timestamp is Timestamp
+          ? timestamp.toDate()
+          : null;
+
+  return {
+    'docId': doc.id,
+
+    // Customer Details
+    'name': data['customerName'] ?? 'Unknown Customer',
+
+    // Property Details from properties collection
+    'property':
+        propertyData['propertyName'] ?? 'Property Details',
+
+    'location':
+        propertyData['location'] ?? 'Location unavailable',
+
+    'price':
+        '₹${data['rent'] ?? propertyData['rent'] ?? 0}',
+
+'image': _getPropertyImage(propertyData['image']),
+    // Booking Details
+    'id': '#${doc.id}',
+    'date': date == null
+        ? 'Date unavailable'
+        : '${date.day}/${date.month}/${date.year}',
+
+    'duration': data['duration'] ?? 'Not specified',
+    'guests': data['guests'] ?? 'Not specified',
+    'status': data['status'] ?? 'Pending',
+
+    // Customer Contact
+    'profile': alex,
+    'phone': data['phone'] ?? 'Contact details unavailable',
+
+    'verified': false,
+    'depositPaid': data['depositPaid'] ?? false,
+
+    'propertyId': propertyId,
+  };
+}
+
+String _getPropertyImage(dynamic imageName) {
+  switch (imageName?.toString().trim()) {
+    case 'property1':
+      return property1;
+
+    case 'property2':
+      return property2;
+
+    case 'loft':
+      return loft;
+
+    case 'skyline':
+      return skyline;
+
+    case 'aura':
+      return aura;
+
+    default:
+      return property1;
+  }
+}
   @override
   void dispose() {
     _searchController.dispose();
@@ -149,13 +227,24 @@ class _managebookingsState extends State<managebookings> {
               backgroundColor: primaryPurple,
               foregroundColor: Colors.white,
             ),
-            onPressed: () {
-              setState(() {
-                booking['status'] = 'Confirmed';
-              });
-              Navigator.pop(dialogContext);
-              _showMessage('Booking confirmed successfully!');
-            },
+           onPressed: () async {
+  try {
+    await _firestore
+        .collection('booking')
+        .doc(booking['docId'])
+        .update({
+      'status': 'Confirmed',
+    });
+
+    if (!mounted) return;
+
+    Navigator.pop(dialogContext);
+    _showMessage('Booking confirmed successfully!');
+ } catch (e) {
+  if (!mounted) return;
+  _showMessage('Error confirming booking: $e');
+}
+},
             child: const Text('Confirm'),
           ),
         ],
@@ -164,78 +253,128 @@ class _managebookingsState extends State<managebookings> {
   }
 
   void _cancelBooking(Map<String, dynamic> booking) {
-    showDialog(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Cancel Booking'),
-        content: Text(
-          'Are you sure you want to cancel ${booking['name']}\'s booking?',
+  showDialog(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      title: const Text('Cancel Booking'),
+      content: Text(
+        'Are you sure you want to cancel ${booking['name']}\'s booking?',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(dialogContext),
+          child: const Text('Keep Booking'),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Keep Booking'),
+        ElevatedButton(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: cancelRed,
+            foregroundColor: Colors.white,
           ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: cancelRed,
-              foregroundColor: Colors.white,
-            ),
-            onPressed: () {
-              setState(() {
-                booking['status'] = 'Cancelled';
-              });
+          onPressed: () async {
+            try {
+              await _firestore
+                  .collection('booking')
+                  .doc(booking['docId'])
+                  .update({'status': 'Cancelled'});
+
+              if (!mounted) return;
+
               Navigator.pop(dialogContext);
               _showMessage('Booking cancelled.');
-            },
-            child: const Text('Cancel Booking'),
+            } catch (e) {
+              if (!mounted) return;
+              _showMessage('Error cancelling booking: $e');
+            }
+          },
+          child: const Text('Cancel Booking'),
+        ),
+      ],
+    ),
+  );
+}
+
+
+Future<void> _completeBooking(Map<String, dynamic> booking) async {
+  showDialog(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      title: const Text('Complete Booking'),
+      content: Text(
+        'Mark ${booking['name']}\'s booking as completed?',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(dialogContext),
+          child: const Text('No'),
+        ),
+        ElevatedButton(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: const Color(0xFF15803D),
+            foregroundColor: Colors.white,
           ),
-        ],
-      ),
-    );
-  }
+          onPressed: () async {
+            try {
+              await _firestore
+                  .collection('booking')
+                  .doc(booking['docId'])
+                  .update({
+                'status': 'Completed',
+              });
 
-  void _rescheduleBooking(Map<String, dynamic> booking) async {
-    final selectedDate = await showDatePicker(
-      context: context,
-      initialDate: DateTime.now().add(
-        const Duration(days: 1),
-      ),
-      firstDate: DateTime.now(),
-      lastDate: DateTime.now().add(
-        const Duration(days: 365),
-      ),
-      builder: (context, child) {
-        return Theme(
-          data: Theme.of(context).copyWith(
-            colorScheme: ColorScheme.light(
-              primary: primaryPurple,
-            ),
+              if (!mounted) return;
+
+              Navigator.pop(dialogContext);
+              _showMessage('Booking marked as completed!');
+            } catch (e) {
+              if (!mounted) return;
+              _showMessage('Error completing booking: $e');
+            }
+          },
+          child: const Text('Complete'),
+        ),
+      ],
+    ),
+  );
+}
+
+
+ Future<void> _rescheduleBooking(
+    Map<String, dynamic> booking) async {
+  final selectedDate = await showDatePicker(
+    context: context,
+    initialDate: DateTime.now().add(const Duration(days: 1)),
+    firstDate: DateTime.now(),
+    lastDate: DateTime.now().add(const Duration(days: 365)),
+    builder: (context, child) {
+      return Theme(
+        data: Theme.of(context).copyWith(
+          colorScheme: ColorScheme.light(
+            primary: primaryPurple,
           ),
-          child: child!,
-        );
-      },
-    );
+        ),
+        child: child!,
+      );
+    },
+  );
 
-    if (selectedDate != null && mounted) {
-      setState(() {
-        booking['date'] =
-            '${_monthName(selectedDate.month)} '
-            '${selectedDate.day}, ${selectedDate.year}';
-      });
+  if (selectedDate == null || !mounted) return;
 
-      _showMessage('Booking date updated successfully.');
-    }
+  try {
+    await _firestore
+        .collection('booking')
+        .doc(booking['docId'])
+        .update({
+      'scheduledDate': Timestamp.fromDate(selectedDate),
+    });
+
+    if (!mounted) return;
+
+    _showMessage('Booking date updated successfully.');
+  } catch (e) {
+    if (!mounted) return;
+    _showMessage('Error updating date: $e');
   }
-
-  String _monthName(int month) {
-    const months = [
-      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
-    ];
-    return months[month - 1];
-  }
-
+}
   void _showContactDialog(Map<String, dynamic> booking) {
     showDialog(
       context: context,
@@ -380,6 +519,20 @@ class _managebookingsState extends State<managebookings> {
                   _showLeaseDialog(booking);
                 },
               ),
+
+              if (booking['status'] == 'Confirmed')
+  ListTile(
+    leading: const Icon(
+      Icons.check_circle_outline,
+      color: Color(0xFF15803D),
+    ),
+    title: const Text('Complete Booking'),
+    onTap: () {
+      Navigator.pop(sheetContext);
+      _completeBooking(booking);
+    },
+  ),
+  
               ListTile(
                 leading: Icon(
                   Icons.cancel_outlined,
@@ -440,42 +593,80 @@ class _managebookingsState extends State<managebookings> {
     );
   }
 
-  Widget _buildOverview() {
-    return GridView.count(
-      crossAxisCount: 2,
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      crossAxisSpacing: 12,
-      mainAxisSpacing: 12,
-      childAspectRatio: 1.45,
-      children: [
-        _overviewCard(
-          title: 'Total Bookings',
-          value: '128',
-          icon: Icons.calendar_month_outlined,
-          iconColor: const Color(0xFF2563EB),
-        ),
-        _overviewCard(
-          title: 'Upcoming Visits',
-          value: '12',
-          icon: Icons.event_available_outlined,
-          iconColor: const Color(0xFFB7791F),
-        ),
-        _overviewCard(
-          title: 'Active Rentals',
-          value: '42',
-          icon: Icons.key_outlined,
-          iconColor: const Color(0xFF111827),
-        ),
-        _overviewCard(
-          title: 'Completed',
-          value: '74',
-          icon: Icons.check_circle_outline,
-          iconColor: const Color(0xFF111827),
-        ),
-      ],
-    );
-  }
+ 
+Widget _buildOverview() {
+  return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+    stream: _bookingStream,
+    builder: (context, snapshot) {
+      if (snapshot.hasError) {
+        return const Text('Error loading booking overview');
+      }
+
+      if (!snapshot.hasData) {
+        return const Center(
+          child: CircularProgressIndicator(),
+        );
+      }
+
+      final bookings = snapshot.data!.docs;
+
+      final totalBookings = bookings.length;
+
+      final upcomingVisits = bookings.where((doc) {
+        final status =
+            (doc.data()['status'] ?? '').toString().toLowerCase().trim();
+        return status == 'upcoming';
+      }).length;
+
+      final activeRentals = bookings.where((doc) {
+        final status =
+            (doc.data()['status'] ?? '').toString().toLowerCase().trim();
+        return status == 'confirmed';
+      }).length;
+
+      final completed = bookings.where((doc) {
+        final status =
+            (doc.data()['status'] ?? '').toString().toLowerCase().trim();
+        return status == 'completed';
+      }).length;
+
+      return GridView.count(
+        crossAxisCount: 2,
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        crossAxisSpacing: 12,
+        mainAxisSpacing: 12,
+        childAspectRatio: 1.45,
+        children: [
+          _overviewCard(
+            title: 'Total Bookings',
+            value: totalBookings.toString(),
+            icon: Icons.calendar_month_outlined,
+            iconColor: const Color(0xFF2563EB),
+          ),
+          _overviewCard(
+            title: 'Upcoming Visits',
+            value: upcomingVisits.toString(),
+            icon: Icons.event_available_outlined,
+            iconColor: const Color(0xFFB7791F),
+          ),
+          _overviewCard(
+            title: 'Active Rentals',
+            value: activeRentals.toString(),
+            icon: Icons.key_outlined,
+            iconColor: const Color(0xFF111827),
+          ),
+          _overviewCard(
+            title: 'Completed',
+            value: completed.toString(),
+            icon: Icons.check_circle_outline,
+            iconColor: const Color(0xFF111827),
+          ),
+        ],
+      );
+    },
+  );
+}
 
   Widget _buildStatusBadge(String status) {
     return Container(
@@ -578,11 +769,13 @@ class _managebookingsState extends State<managebookings> {
                       alignment: Alignment.center,
                       child: Text(
                         booking['name']
-                            .toString()
-                            .split(' ')
-                            .map((part) => part[0])
-                            .take(2)
-                            .join(),
+    .toString()
+    .trim()
+    .split(' ')
+    .where((part) => part.isNotEmpty)
+    .take(2)
+    .map((part) => part[0].toUpperCase())
+    .join(),
                         style: TextStyle(
                           color: primaryPurple,
                           fontWeight: FontWeight.bold,
@@ -1006,7 +1199,7 @@ class _managebookingsState extends State<managebookings> {
                 ),
               ),
               const SizedBox(height: 15),
-              ...['All', 'Pending', 'Confirmed', 'Upcoming', 'Completed']
+              ...['All', 'Pending', 'Confirmed', 'Upcoming', 'Completed', 'Cancelled']
                   .map(
                 (filter) => ListTile(
                   title: Text(filter),
@@ -1270,7 +1463,7 @@ class _managebookingsState extends State<managebookings> {
               SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 child: Row(
-                  children: ['All', 'Pending', 'Confirmed', 'Upcoming']
+                  children: ['All', 'Pending', 'Confirmed', 'Upcoming', 'Completed', 'Cancelled']
                       .map((filter) {
                     final selected = _selectedFilter == filter;
 
@@ -1310,70 +1503,118 @@ class _managebookingsState extends State<managebookings> {
 
               const SizedBox(height: 18),
 
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    'Booking Requests',
-                    style: TextStyle(
-                      color: primaryText,
-                      fontSize: 17,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  Text(
-                    '${_filteredBookings.length} bookings',
-                    style: TextStyle(
-                      color: secondaryText,
-                      fontSize: 12,
-                    ),
-                  ),
-                ],
+              StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+  stream: _bookingStream,
+  builder: (context, snapshot) {
+    if (_ownerId == null) {
+      return const Center(
+        child: Text('Please login as owner.'),
+      );
+    }
+
+    if (snapshot.hasError) {
+      return Text('Error: ${snapshot.error}');
+    }
+
+    if (snapshot.connectionState == ConnectionState.waiting) {
+      return const Center(
+        child: CircularProgressIndicator(),
+      );
+    }
+
+   final bookingDocs = snapshot.data?.docs ?? [];
+
+return FutureBuilder<List<Map<String, dynamic>>>(
+  future: Future.wait(
+    bookingDocs.map((doc) => _convertBooking(doc)),
+  ),
+  builder: (context, bookingSnapshot) {
+    if (bookingSnapshot.connectionState == ConnectionState.waiting) {
+      return const Center(
+        child: CircularProgressIndicator(),
+      );
+    }
+
+    if (bookingSnapshot.hasError) {
+      return Text('Error loading property details: ${bookingSnapshot.error}');
+    }
+
+    final bookings = bookingSnapshot.data ?? [];
+    final filteredBookings = _filteredBookings(bookings);
+
+   
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(
+              'Booking Requests',
+              style: TextStyle(
+                color: primaryText,
+                fontSize: 17,
+                fontWeight: FontWeight.bold,
               ),
+            ),
+            Text(
+              '${filteredBookings.length} bookings',
+              style: TextStyle(
+                color: secondaryText,
+                fontSize: 12,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 13),
 
-              const SizedBox(height: 13),
-
-              if (_filteredBookings.isEmpty)
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.symmetric(
-                    vertical: 35,
-                    horizontal: 20,
+        if (filteredBookings.isEmpty)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(
+              vertical: 35,
+              horizontal: 20,
+            ),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: borderColor),
+            ),
+            child: Column(
+              children: [
+                Icon(
+                  Icons.search_off_rounded,
+                  size: 42,
+                  color: secondaryText,
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  'No bookings found',
+                  style: TextStyle(
+                    color: primaryText,
+                    fontWeight: FontWeight.bold,
                   ),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: borderColor),
+                ),
+                const SizedBox(height: 5),
+                Text(
+                  'Try another search or filter.',
+                  style: TextStyle(
+                    color: secondaryText,
+                    fontSize: 12,
                   ),
-                  child: Column(
-                    children: [
-                      Icon(
-                        Icons.search_off_rounded,
-                        size: 42,
-                        color: secondaryText,
-                      ),
-                      const SizedBox(height: 10),
-                      Text(
-                        'No bookings found',
-                        style: TextStyle(
-                          color: primaryText,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      const SizedBox(height: 5),
-                      Text(
-                        'Try another search or filter.',
-                        style: TextStyle(
-                          color: secondaryText,
-                          fontSize: 12,
-                        ),
-                      ),
-                    ],
-                  ),
-                )
-              else
-                ..._filteredBookings.map(_buildBookingCard),
-            ],
+                ),
+              ],
+            ),
+          )
+        else
+          ...filteredBookings.map(_buildBookingCard),
+      ],
+    );
+  },
+);
+  },
+),
+            ]
           ),
         ),
       ),

@@ -2,6 +2,8 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 
 import 'owner_login.dart';
 
@@ -48,39 +50,80 @@ class _ownerregisterState extends State<ownerregister> {
 
   // Static Owner Registration
   Future<void> _createOwnerAccount() async {
-    if (!_formKey.currentState!.validate()) {
-      return;
-    }
+  if (!_formKey.currentState!.validate()) {
+    return;
+  }
 
-    if (!_termsAccepted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Please accept Terms & Conditions'),
-          backgroundColor: Colors.red,
-        ),
-      );
-      return;
-    }
-
-    setState(() {
-      _isLoading = true;
-    });
-
-    // Static loading effect
-    await Future.delayed(const Duration(milliseconds: 700));
-
-    if (!mounted) return;
-
-    setState(() {
-      _isLoading = false;
-    });
-
+  if (!_termsAccepted) {
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
-        content: Text('Owner account created successfully'),
-        backgroundColor: Colors.green,
+        content: Text('Please accept Terms & Conditions'),
+        backgroundColor: Colors.red,
       ),
     );
+    return;
+  }
+
+  setState(() {
+    _isLoading = true;
+  });
+
+  try {
+    // Create Firebase Authentication account
+    UserCredential userCredential =
+        await FirebaseAuth.instance.createUserWithEmailAndPassword(
+      email: _emailController.text.trim(),
+      password: _passwordController.text.trim(),
+    );
+
+    User? user = userCredential.user;
+
+    if (user == null) {
+      throw Exception('User account could not be created.');
+    }
+
+    // Save owner's name in Firebase Authentication
+    await user.updateDisplayName(_nameController.text.trim());
+
+    // Save owner details in Cloud Firestore
+    try {
+      await FirebaseFirestore.instance
+          .collection('owners')
+          .doc(user.uid)
+          .set({
+        'uid': user.uid,
+        'fullName': _nameController.text.trim(),
+        'email': _emailController.text.trim(),
+        'mobileNumber': _mobileController.text.trim(),
+        'ownerType': _ownerType,
+        'businessName': _businessController.text.trim(),
+        'city': _cityController.text.trim(),
+        'numberOfProperties':
+            int.parse(_propertiesController.text.trim()),
+        'verificationStatus': 'NOT VERIFIED',
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Owner account created successfully!'),
+          backgroundColor: Colors.green,
+        ),
+      );
+    } on FirebaseException catch (e) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Account created, but profile could not be saved: ${e.message}',
+          ),
+          backgroundColor: Colors.orange,
+        ),
+      );
+    }
 
     await Future.delayed(const Duration(seconds: 1));
 
@@ -92,7 +135,51 @@ class _ownerregisterState extends State<ownerregister> {
         builder: (context) => const ownerlogin(),
       ),
     );
+  } on FirebaseAuthException catch (e) {
+    String message;
+
+    switch (e.code) {
+      case 'email-already-in-use':
+        message = 'This email is already registered.';
+        break;
+      case 'weak-password':
+        message = 'Please enter a stronger password.';
+        break;
+      case 'invalid-email':
+        message = 'Please enter a valid email.';
+        break;
+      case 'operation-not-allowed':
+        message = 'Email/Password sign-in is not enabled.';
+        break;
+      default:
+        message = e.message ?? 'Registration failed.';
+    }
+
+    if (!mounted) return;
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        backgroundColor: Colors.red,
+      ),
+    );
+  } catch (e) {
+    if (!mounted) return;
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Something went wrong: $e'),
+        backgroundColor: Colors.red,
+      ),
+    );
+  } finally {
+    if (mounted) {
+      setState(() {
+        _isLoading = false;
+      });
+    }
   }
+}
 
   InputDecoration _inputDecoration({
     required String hint,

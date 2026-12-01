@@ -17,29 +17,17 @@ import 'package:flutter/foundation.dart'
 class DefaultFirebaseOptions {
   static FirebaseOptions get currentPlatform {
     if (kIsWeb) {
-      throw UnsupportedError(
-        'DefaultFirebaseOptions have not been configured for web - '
-        'you can reconfigure this by running the FlutterFire CLI again.',
-      );
+      return web;
     }
     switch (defaultTargetPlatform) {
       case TargetPlatform.android:
         return android;
       case TargetPlatform.iOS:
-        throw UnsupportedError(
-          'DefaultFirebaseOptions have not been configured for ios - '
-          'you can reconfigure this by running the FlutterFire CLI again.',
-        );
+        return ios;
       case TargetPlatform.macOS:
-        throw UnsupportedError(
-          'DefaultFirebaseOptions have not been configured for macos - '
-          'you can reconfigure this by running the FlutterFire CLI again.',
-        );
+        return macos;
       case TargetPlatform.windows:
-        throw UnsupportedError(
-          'DefaultFirebaseOptions have not been configured for windows - '
-          'you can reconfigure this by running the FlutterFire CLI again.',
-        );
+        return windows;
       case TargetPlatform.linux:
         throw UnsupportedError(
           'DefaultFirebaseOptions have not been configured for linux - '
@@ -53,10 +41,47 @@ class DefaultFirebaseOptions {
   }
 
   static const FirebaseOptions android = FirebaseOptions(
-    apiKey: 'AIzaSyDLB34mAmtunPqNNk1pp2U_eFXxOsP2Qyw',
-    appId: '1:874786845717:android:80db5fc5743c69d51bca1c',
-    messagingSenderId: '874786845717',
-    projectId: 'renteasy-e88f0',
-    storageBucket: 'renteasy-e88f0.firebasestorage.app',
+    apiKey: 'AIzaSyDqIh1SXU9QVfDtk3mZnXh9wfEfZgovrEU',
+    appId: '1:733913682105:android:bc290805cefe504a77cb68',
+    messagingSenderId: '733913682105',
+    projectId: 'renteasy-50a2a',
+    storageBucket: 'renteasy-50a2a.firebasestorage.app',
+  );
+  static const FirebaseOptions web = FirebaseOptions(
+    apiKey: 'AIzaSyAeUYLLmTJtXTwUCAmlLllH4V6wZkXaO3E',
+    appId: '1:733913682105:web:2dace274300b2ddb77cb68',
+    messagingSenderId: '733913682105',
+    projectId: 'renteasy-50a2a',
+    authDomain: 'renteasy-50a2a.firebaseapp.com',
+    storageBucket: 'renteasy-50a2a.firebasestorage.app',
+    measurementId: 'G-43RCZJW10X',
+  );
+
+  static const FirebaseOptions macos = FirebaseOptions(
+    apiKey: 'AIzaSyDEQMQtxDbUidlvSacYxMDZw-VZehWbt0Q',
+    appId: '1:733913682105:ios:b7af51d73630671377cb68',
+    messagingSenderId: '733913682105',
+    projectId: 'renteasy-50a2a',
+    storageBucket: 'renteasy-50a2a.firebasestorage.app',
+    iosBundleId: 'com.example.renteasy',
+  );
+
+  static const FirebaseOptions ios = FirebaseOptions(
+    apiKey: 'AIzaSyDEQMQtxDbUidlvSacYxMDZw-VZehWbt0Q',
+    appId: '1:733913682105:ios:b7af51d73630671377cb68',
+    messagingSenderId: '733913682105',
+    projectId: 'renteasy-50a2a',
+    storageBucket: 'renteasy-50a2a.firebasestorage.app',
+    iosBundleId: 'com.example.renteasy',
+  );
+
+  static const FirebaseOptions windows = FirebaseOptions(
+    apiKey: 'AIzaSyAeUYLLmTJtXTwUCAmlLllH4V6wZkXaO3E',
+    appId: '1:733913682105:web:03ed3622bf24035d77cb68',
+    messagingSenderId: '733913682105',
+    projectId: 'renteasy-50a2a',
+    authDomain: 'renteasy-50a2a.firebaseapp.com',
+    storageBucket: 'renteasy-50a2a.firebasestorage.app',
+    measurementId: 'G-TQ54Y7R4LH',
   );
 }

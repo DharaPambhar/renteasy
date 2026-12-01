@@ -1,5 +1,7 @@
 
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 
 import 'owner_dashboard.dart';
 import 'properties.dart';
@@ -18,66 +20,25 @@ class ownerprofile extends StatefulWidget {
 class _ownerprofileState extends State<ownerprofile> {
   int _selectedIndex = 4;
 
-  // STATIC OWNER DATA
+    // FIREBASE CONNECTION
 
-  final String fullName = 'Dhara';
-  final String email = 'dh@gmail.com';
-  final String mobile = '1236547890';
-  final String city = 'Rajkot';
-  final String ownerType = 'Individual';
+  final FirebaseFirestore _firestore =
+      FirebaseFirestore.instance;
 
-  final bool isVerified = false;
+  
 
-  final String memberSince = 'Oct 2026';
+// DEFAULT OWNER DATA
 
-  final int reviewsCount = 124;
+// DEFAULT OWNER DATA
 
-  final String preferredLanguages =
-      'English, Gujarati, Hindi';
+final int reviewsCount = 0;
 
-  final int responseRate = 98;
+final String reviewerName = 'No reviews yet';
 
-  final String averageResponseTime = '2h';
+final int reviewRating = 0;
 
-  final String aboutText =
-      'Individual property owner based in Rajkot. '
-      'Manage your properties and rental activities '
-      'easily with RentEasy.';
-
-  final String reviewerName = 'Anish Sharma';
-
-  final int reviewRating = 5;
-
-  final String reviewText =
-      'Very helpful and responsive owner. '
-      'The property was exactly as described and '
-      'the overall rental experience was excellent.';
-
-  // STATIC PROPERTY DATA
-
-  final List<Map<String, dynamic>> propertyList = [
-    {
-      'propertyName': 'The Aura - Luxury Loft',
-      'location': 'Grand Avenue, Downtown, NYC',
-      'rent': '₹4,250/month',
-      'rating': 4.9,
-      'image': 'property1',
-    },
-    {
-      'propertyName': 'Sunset Studio',
-      'location': 'Downtown, NYC',
-      'rent': '₹2,850/month',
-      'rating': 4.7,
-      'image': 'property2',
-    },
-    {
-      'propertyName': 'Modern City Apartment',
-      'location': 'Central Avenue, NYC',
-      'rent': '₹3,600/month',
-      'rating': 4.8,
-      'image': 'property1',
-    },
-  ];
+final String reviewText = 'No tenant reviews available';
+  
 
   // GET PROPERTY IMAGE
 
@@ -93,31 +54,113 @@ class _ownerprofileState extends State<ownerprofile> {
     return property1;
   }
 
+  String _monthName(int month) {
+  const months = [
+    'January',
+    'February',
+    'March',
+    'April',
+    'May',
+    'June',
+    'July',
+    'August',
+    'September',
+    'October',
+    'November',
+    'December',
+  ];
+
+  return months[month - 1];
+}
+
   @override
-  Widget build(BuildContext context) {
-    // PROPERTY STATISTICS
+Widget build(BuildContext context) {
+  final uid = FirebaseAuth.instance.currentUser?.uid;
 
-    final int totalProperties = propertyList.length;
-    final int activeProperties = 2;
-    final int rentedProperties = 1;
+  if (uid == null) {
+    return const Scaffold(
+      body: Center(
+        child: Text("Please login first"),
+      ),
+    );
+  }
 
-    // AVERAGE RATING
+  return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+    stream: _firestore.collection('owners').doc(uid).snapshots(),
+    builder: (context, ownerSnapshot) {
 
-    double totalRating = 0;
+      if (ownerSnapshot.hasError) {
+        return const Scaffold(
+          body: Center(child: Text("Unable to load owner profile")),
+        );
+      }
 
-    for (final property in propertyList) {
-      totalRating +=
-          (property['rating'] as num).toDouble();
-    }
+      if (!ownerSnapshot.hasData) {
+        return const Scaffold(
+          body: Center(child: CircularProgressIndicator()),
+        );
+      }
 
-    final double averageRating =
-        totalRating / propertyList.length;
+      if (!ownerSnapshot.data!.exists) {
+        return const Scaffold(
+          body: Center(child: Text("Owner profile not found")),
+        );
+      }
 
-    return Scaffold(
+      final ownerData = ownerSnapshot.data!.data()!;
+
+      final String fullName =
+          (ownerData['fullName'] ?? 'Owner').toString();
+
+      final String email =
+          (ownerData['email'] ?? '').toString();
+
+      final String mobile =
+          (ownerData['mobileNumber'] ?? '').toString();
+
+      final String city =
+          (ownerData['city'] ?? '').toString();
+
+      final String ownerType =
+          (ownerData['ownerType'] ?? 'Individual').toString();
+
+          final String about =
+    (ownerData['about'] ?? 'No information available').toString();
+
+final String preferredLanguages =
+    (ownerData['preferredLanguages'] ?? 'Not available').toString();
+
+final int responseRate =
+    (ownerData['responseRate'] as num?)?.toInt() ?? 0;
+
+final String averageResponseTime =
+    (ownerData['averageResponseTime'] ?? 'Not available').toString();
+
+      
+
+      final bool isVerified =
+          ownerData['verificationStatus'] == 'VERIFIED';
+
+      final Timestamp? createdAt =
+          ownerData['createdAt'] as Timestamp?;
+
+      final String memberSince = createdAt == null
+          ? 'Not available'
+          : '${_monthName(createdAt.toDate().month)} ${createdAt.toDate().year}';
+
+// PROPERTY STATISTICS FROM FIRESTORE
+
+final propertiesStream = _firestore
+    .collection('properties')
+    .where('ownerId', isEqualTo: uid)
+    .snapshots();
+
+      return Scaffold(
       backgroundColor: const Color(0xffF7F8FC),
 
       body: SafeArea(
         child: Column(
+          
           children: [
             // HEADER
 
@@ -271,12 +314,29 @@ class _ownerprofileState extends State<ownerprofile> {
 
                               const SizedBox(width: 4),
 
-                              Text(
-                                averageRating.toStringAsFixed(1),
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
+                             StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+  stream: propertiesStream,
+  builder: (context, snapshot) {
+    double averageRating = 0;
+
+    if (snapshot.hasData && snapshot.data!.docs.isNotEmpty) {
+      final ratings = snapshot.data!.docs
+          .map((doc) =>
+              (doc.data()['rating'] as num?)?.toDouble() ?? 0)
+          .toList();
+
+      averageRating =
+          ratings.reduce((a, b) => a + b) / ratings.length;
+    }
+
+    return Text(
+      averageRating.toStringAsFixed(1),
+      style: const TextStyle(
+        fontWeight: FontWeight.bold,
+      ),
+    );
+  },
+),
 
                               const SizedBox(width: 4),
 
@@ -297,42 +357,64 @@ class _ownerprofileState extends State<ownerprofile> {
                     const SizedBox(height: 20),
 
                     // STATISTICS
+// STATISTICS
 
-                    Container(
-                      width: double.infinity,
-                      margin: const EdgeInsets.symmetric(
-                        horizontal: 20,
-                      ),
-                      padding: const EdgeInsets.symmetric(
-                        vertical: 22,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius:
-                            BorderRadius.circular(18),
-                      ),
-                      child: Row(
-                        mainAxisAlignment:
-                            MainAxisAlignment.spaceAround,
-                        children: [
-                          _StatItem(
-                            value: totalProperties.toString(),
-                            title: "Total Properties",
-                          ),
+StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+  stream: propertiesStream,
+  builder: (context, propertySnapshot) {
 
-                          _StatItem(
-                            value: activeProperties.toString(),
-                            title: "Active Listings",
-                          ),
+    if (propertySnapshot.hasError) {
+      return const Center(
+        child: Text("Unable to load statistics"),
+      );
+    }
 
-                          _StatItem(
-                            value: rentedProperties.toString(),
-                            title: "Properties Rented",
-                          ),
-                        ],
-                      ),
-                    ),
+    if (!propertySnapshot.hasData) {
+      return const Center(
+        child: CircularProgressIndicator(),
+      );
+    }
 
+    final propertyDocs = propertySnapshot.data!.docs;
+
+    final int totalProperties = propertyDocs.length;
+
+    final int activeProperties = propertyDocs.where((doc) {
+      return doc.data()['status'] == 'Active';
+    }).length;
+
+    final int rentedProperties = propertyDocs.where((doc) {
+      return doc.data()['status'] == 'Rented';
+    }).length;
+
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.symmetric(horizontal: 20),
+      padding: const EdgeInsets.symmetric(vertical: 22),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceAround,
+        children: [
+          _StatItem(
+            value: totalProperties.toString(),
+            title: "Total Properties",
+          ),
+          _StatItem(
+            value: activeProperties.toString(),
+            title: "Active Listings",
+          ),
+          _StatItem(
+            value: rentedProperties.toString(),
+            title: "Properties Rented",
+          ),
+        ],
+      ),
+    );
+  },
+),
                     const SizedBox(height: 20),
 
                     // ABOUT
@@ -363,7 +445,7 @@ class _ownerprofileState extends State<ownerprofile> {
                           const SizedBox(height: 10),
 
                           Text(
-                            aboutText,
+                            about,
                             style: const TextStyle(
                               fontSize: 14,
                               color: Colors.grey,
@@ -475,126 +557,137 @@ class _ownerprofileState extends State<ownerprofile> {
 
                     // LISTED PROPERTIES
 
-                    Container(
-                      width: double.infinity,
-                      margin: const EdgeInsets.symmetric(
-                        horizontal: 20,
-                      ),
-                      padding: const EdgeInsets.all(20),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius:
-                            BorderRadius.circular(18),
-                      ),
-                      child: Column(
-                        crossAxisAlignment:
-                            CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            mainAxisAlignment:
-                                MainAxisAlignment.spaceBetween,
-                            children: [
-                              const Text(
-                                "Listed Properties",
-                                style: TextStyle(
-                                  fontSize: 18,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
+                    
+// LISTED PROPERTIES
 
-                              GestureDetector(
-                                onTap: () {
-                                  Navigator.push(
-                                    context,
-                                    MaterialPageRoute(
-                                      builder: (context) =>
-                                          const properties(),
-                                    ),
-                                  );
-                                },
-                                child: const Text(
-                                  "View all",
-                                  style: TextStyle(
-                                    color: Color(0xff2563EB),
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
+Container(
+  width: double.infinity,
+  margin: const EdgeInsets.symmetric(horizontal: 20),
+  padding: const EdgeInsets.all(20),
+  decoration: BoxDecoration(
+    color: Colors.white,
+    borderRadius: BorderRadius.circular(18),
+  ),
+  child: Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          const Text(
+            "Listed Properties",
+            style: TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
 
-                          const SizedBox(height: 16),
+          GestureDetector(
+            onTap: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (context) => const properties(),
+                ),
+              );
+            },
+            child: const Text(
+              "View all",
+              style: TextStyle(
+                color: Color(0xff2563EB),
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ),
 
-                          propertyList.isEmpty
-                              ? const SizedBox(
-                                  height: 100,
-                                  child: Center(
-                                    child: Text(
-                                      "No properties found",
-                                      style: TextStyle(
-                                        color: Colors.grey,
-                                      ),
-                                    ),
-                                  ),
-                                )
-                              : SizedBox(
-                                  height: 245,
-                                  child: ListView.separated(
-                                    scrollDirection:
-                                        Axis.horizontal,
-                                    itemCount:
-                                        propertyList.length,
-                                    separatorBuilder:
-                                        (context, index) {
-                                      return const SizedBox(
-                                        width: 15,
-                                      );
-                                    },
-                                    itemBuilder:
-                                        (context, index) {
-                                      final propertyData =
-                                          propertyList[index];
+      const SizedBox(height: 16),
 
-                                      final String propertyName =
-                                          propertyData[
-                                                  'propertyName']
-                                              .toString();
+      StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+        stream: _firestore
+            .collection('properties')
+            .where('ownerId', isEqualTo: uid)
+            .snapshots(),
+        builder: (context, propertySnapshot) {
+          if (propertySnapshot.hasError) {
+            return const SizedBox(
+              height: 100,
+              child: Center(
+                child: Text("Unable to load properties"),
+              ),
+            );
+          }
 
-                                      final String location =
-                                          propertyData['location']
-                                              .toString();
+          if (!propertySnapshot.hasData) {
+            return const SizedBox(
+              height: 100,
+              child: Center(
+                child: CircularProgressIndicator(),
+              ),
+            );
+          }
 
-                                      final String rent =
-                                          propertyData['rent']
-                                              .toString();
+          final propertyDocs = propertySnapshot.data!.docs;
 
-                                      final double rating =
-                                          (propertyData['rating']
-                                                  as num)
-                                              .toDouble();
+          if (propertyDocs.isEmpty) {
+            return const SizedBox(
+              height: 100,
+              child: Center(
+                child: Text(
+                  "No properties found",
+                  style: TextStyle(color: Colors.grey),
+                ),
+              ),
+            );
+          }
 
-                                      final String imageName =
-                                          propertyData['image']
-                                              .toString();
+          return SizedBox(
+            height: 245,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: propertyDocs.length,
+              separatorBuilder: (context, index) {
+                return const SizedBox(width: 15);
+              },
+              itemBuilder: (context, index) {
+                final propertyData = propertyDocs[index].data();
 
-                                      return _PropertyCard(
-                                        image: _getPropertyImage(
-                                          imageName,
-                                        ),
-                                        title: propertyName,
-                                        location: location,
-                                        price: rent,
-                                        rating: rating
-                                            .toStringAsFixed(1),
-                                      );
-                                    },
-                                  ),
-                                ),
-                        ],
-                      ),
-                    ),
+                final String propertyName =
+                    (propertyData['propertyName'] ?? 'No Name')
+                        .toString();
 
-                    const SizedBox(height: 20),
+                final String location =
+                    (propertyData['location'] ?? 'Not available')
+                        .toString();
+
+                final String rent =
+                    (propertyData['rent'] ?? 0).toString();
+
+                final double rating =
+                    (propertyData['rating'] as num?)?.toDouble() ?? 0;
+
+                final String imageName =
+                    (propertyData['image'] ?? 'property1').toString();
+
+                return _PropertyCard(
+                  image: _getPropertyImage(imageName),
+                  title: propertyName,
+                  location: location,
+                  price: '₹$rent/month',
+                  rating: rating.toStringAsFixed(1),
+                );
+              },
+            ),
+          );
+        },
+      ),
+    ],
+  ),
+),
+
+const SizedBox(height: 20),
+
 
                     // TENANT REVIEW
 
@@ -820,10 +913,12 @@ class _ownerprofileState extends State<ownerprofile> {
             activeIcon: Icon(Icons.person),
             label: "Profile",
           ),
-        ],
+               ],
       ),
     );
-  }
+    },
+  );
+}
 }
 
 // STAT ITEM

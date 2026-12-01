@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 
 import 'owner_dashboard.dart';
 import 'properties.dart';
@@ -13,6 +15,7 @@ class propertyanalytics extends StatefulWidget {
   State<propertyanalytics> createState() => _propertyanalyticsState();
 }
 
+
 class _propertyanalyticsState extends State<propertyanalytics> {
   int _selectedIndex = 3;
   int _selectedTime = 2;
@@ -24,31 +27,27 @@ class _propertyanalyticsState extends State<propertyanalytics> {
     'This Year',
     'Range',
   ];
+  
 
   // ================= STATIC DATA =================
 
-  final int activeListings = 8;
-  final int totalBookings = 45;
-  final double averageRating = 4.9;
+ final FirebaseFirestore _firestore = FirebaseFirestore.instance;
 
-  final List<Map<String, dynamic>> topProperties = [
-    {
-      'name': 'The Aura - Luxury Loft',
-      'location': 'Grand Avenue, Downtown, NYC',
-      'views': '1.2k',
-      'bookings': '24',
-      'income': '₹4,250',
-      'image': property1,
-    },
-    {
-      'name': 'Sunset Studio',
-      'location': 'Downtown, NYC',
-      'views': '980',
-      'bookings': '18',
-      'income': '₹2,850',
-      'image': property2,
-    },
-  ];
+String? get _ownerId => FirebaseAuth.instance.currentUser?.uid;
+
+Stream<QuerySnapshot<Map<String, dynamic>>> get _propertiesStream {
+  return _firestore
+      .collection('properties')
+      .where('ownerId', isEqualTo: _ownerId)
+      .snapshots();
+}
+
+Stream<QuerySnapshot<Map<String, dynamic>>> get _bookingsStream {
+  return _firestore
+      .collection('booking')
+      .where('ownerId', isEqualTo: _ownerId)
+      .snapshots();
+}
 
   // ================= BOTTOM NAVIGATION =================
 
@@ -130,9 +129,81 @@ class _propertyanalyticsState extends State<propertyanalytics> {
   // ================= BUILD =================
 
   @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: const Color(0xffF8FAFC),
+Widget build(BuildContext context) {
+  return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+    stream: _propertiesStream,
+    builder: (context, propertySnapshot) {
+      if (propertySnapshot.hasError) {
+        return const Center(child: Text('Something went wrong'));
+      }
+
+      if (!propertySnapshot.hasData) {
+        return const Center(child: CircularProgressIndicator());
+      }
+
+      final propertiesData = propertySnapshot.data!.docs;
+
+      int activeListings = propertiesData.where((doc) {
+        return doc.data()['status'] == 'Active';
+      }).length;
+
+      int totalViews = propertiesData.fold(0, (sum, doc) {
+        return sum + ((doc.data()['views'] ?? 0) as num).toInt();
+      });
+
+      double averageRating = propertiesData.isEmpty
+          ? 0
+          : propertiesData.fold<double>(0, (sum, doc) {
+                return sum + ((doc.data()['rating'] ?? 0) as num).toDouble();
+              }) /
+              propertiesData.length;
+
+return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+  stream: _bookingsStream,
+  builder: (context, bookingSnapshot) {
+    if (bookingSnapshot.hasError) {
+      return const Center(child: Text('Something went wrong'));
+    }
+
+    if (!bookingSnapshot.hasData) {
+      return const Center(child: CircularProgressIndicator());
+    }
+
+    final bookingsData = bookingSnapshot.data!.docs;
+
+    int totalBookings = bookingsData.length;
+    final confirmedBookings = bookingsData.where((doc) {
+  return doc.data()['status'] == 'Confirmed';
+}).toList();
+
+final monthlyRevenue = confirmedBookings
+    .where((doc) {
+      final createdAt = doc.data()['createdAt'] as Timestamp;
+      final date = createdAt.toDate();
+      final now = DateTime.now();
+
+      return date.year == now.year &&
+          date.month == now.month;
+    })
+    .fold<int>(0, (sum, doc) {
+      return sum + ((doc.data()['rent'] ?? 0) as num).toInt();
+    });
+
+
+    // Occupancy Rate Calculation
+final bookedPropertyIds = confirmedBookings
+    .map((doc) => doc.data()['propertyId'])
+    .toSet();
+
+final occupancyRate = propertiesData.isEmpty
+    ? 0.0
+    : (propertiesData.where((propertyDoc) {
+          return bookedPropertyIds.contains(propertyDoc.id);
+        }).length /
+        propertiesData.length) *
+        100;
+
+    return Scaffold(      backgroundColor: const Color(0xffF8FAFC),
 
       // ================= APP BAR =================
 
@@ -253,7 +324,7 @@ class _propertyanalyticsState extends State<propertyanalytics> {
                 Expanded(
                   child: _metricCard(
                     'Total Views',
-                    '12,482',
+                   totalViews.toString(),
                     '+12.5%',
                     Icons.visibility_outlined,
                   ),
@@ -285,11 +356,11 @@ class _propertyanalyticsState extends State<propertyanalytics> {
                 const SizedBox(width: 12),
                 Expanded(
                   child: _metricCard(
-                    'Occupancy Rate',
-                    '94.2%',
-                    'High Demand',
-                    Icons.pie_chart_outline,
-                  ),
+  'Occupancy Rate',
+  '${occupancyRate.toStringAsFixed(1)}%',
+  'Confirmed Bookings',
+  Icons.pie_chart_outline,
+),
                 ),
               ],
             ),
@@ -299,12 +370,12 @@ class _propertyanalyticsState extends State<propertyanalytics> {
             Row(
               children: [
                 Expanded(
-                  child: _metricCard(
-                    'Monthly Revenue',
-                    '\$42,850',
-                    '+\$4.2k',
-                    Icons.attach_money,
-                  ),
+                  child:_metricCard(
+  'Monthly Revenue',
+  '₹$monthlyRevenue',
+  'This Month',
+  Icons.attach_money,
+),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -322,63 +393,100 @@ class _propertyanalyticsState extends State<propertyanalytics> {
 
             // ================= VIEWS TREND =================
 
-            _sectionTitle(
-              'Views Trend',
-              'Last 30 Days',
-            ),
+          
+// ================= VIEWS TREND =================
 
-            const SizedBox(height: 12),
 
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(
-                  color: const Color(0xffE2E8F0),
-                ),
-              ),
+_sectionTitle(
+  'Property Views',
+  'Total Views',
+),
+
+const SizedBox(height: 12),
+
+Container(
+  width: double.infinity,
+  padding: const EdgeInsets.all(16),
+  decoration: BoxDecoration(
+    color: Colors.white,
+    borderRadius: BorderRadius.circular(14),
+    border: Border.all(
+      color: const Color(0xffE2E8F0),
+    ),
+  ),
+  child: propertiesData.isEmpty
+      ? const SizedBox(
+          height: 150,
+          child: Center(
+            child: Text('No properties available'),
+          ),
+        )
+      : Column(
+          children: propertiesData.map((propertyDoc) {
+            final data = propertyDoc.data();
+
+            final views =
+                ((data['views'] ?? 0) as num).toInt();
+
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 20),
               child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  SizedBox(
-                    height: 210,
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        _chartBar(90),
-                        _chartBar(120),
-                        _chartBar(75),
-                        _chartBar(145),
-                        _chartBar(110),
-                        _chartBar(165),
-                        _chartBar(135),
-                        _chartBar(180),
-                        _chartBar(125),
-                        _chartBar(155),
-                        _chartBar(190),
-                        _chartBar(145),
-                      ],
+                  // PROPERTY IMAGE FIRST
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: SizedBox(
+                      width: double.infinity,
+                      height: 200,
+                      child: Image.asset(
+                        property1,
+                        fit: BoxFit.cover,
+                      ),
                     ),
                   ),
+
                   const SizedBox(height: 12),
+
+                  // PROPERTY NAME BELOW IMAGE
+                  Text(
+                    (data['propertyName'] ?? 'Property').toString(),
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+
+                  const SizedBox(height: 8),
+
+                  // VIEWS DETAILS BELOW NAME
                   Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceAround,
-                    children: const [
-                      Text('1'),
-                      Text('5'),
-                      Text('10'),
-                      Text('15'),
-                      Text('20'),
-                      Text('25'),
-                      Text('30'),
+                    children: [
+                      const Icon(
+                        Icons.visibility_outlined,
+                        size: 18,
+                        color: Color(0xff2563EB),
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        '$views Views',
+                        style: const TextStyle(
+                          fontSize: 13,
+                          color: Color(0xff64748B),
+                        ),
+                      ),
                     ],
                   ),
                 ],
               ),
-            ),
+            );
+          }).toList(),
+        ),
+),
 
-            const SizedBox(height: 28),
+const SizedBox(height: 28),
+
+
 
             // ================= RENTAL INCOME =================
 
@@ -483,20 +591,37 @@ class _propertyanalyticsState extends State<propertyanalytics> {
 
             // ================= TOP PROPERTIES =================
 
-            ...topProperties.map(
-              (property) => Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: _propertyCard(
-                  property['name'],
-                  property['location'],
-                  property['views'],
-                  property['bookings'],
-                  property['income'],
-                  property['image'],
-                ),
-              ),
-            ),
+            ...propertiesData.map((propertyDoc) {
+  final data = propertyDoc.data();
 
+ final propertyBookings = bookingsData.where((bookingDoc) {
+  final booking = bookingDoc.data();
+
+  return booking['propertyId'] == propertyDoc.id &&
+      booking['status'] == 'Confirmed';
+}).toList();
+
+  final totalPropertyIncome = propertyBookings.fold<int>(0, (sum, bookingDoc) {
+    final booking = bookingDoc.data();
+    return sum + ((booking['rent'] ?? 0) as num).toInt();
+  });
+
+  final imagePath = data['image'] == 'property2'
+      ? property2
+      : property1;
+
+  return Padding(
+    padding: const EdgeInsets.only(bottom: 12),
+    child: _propertyCard(
+      data['propertyName'] ?? 'Unnamed Property',
+      data['location'] ?? 'Unknown Location',
+      (data['views'] ?? 0).toString(),
+      propertyBookings.length.toString(),
+      '₹$totalPropertyIncome',
+      imagePath,
+    ),
+  );
+}),
             const SizedBox(height: 28),
 
             // ================= OPERATIONS =================
@@ -618,11 +743,13 @@ class _propertyanalyticsState extends State<propertyanalytics> {
       ),
 
       // ================= BOTTOM NAVIGATION =================
-
       bottomNavigationBar: _buildBottomNavigation(),
+        );
+      },
     );
-  }
-
+    },
+  );
+}
   // ================= METRIC CARD =================
 
   Widget _metricCard(
@@ -763,7 +890,7 @@ class _propertyanalyticsState extends State<propertyanalytics> {
     String imagePath,
   ) {
     return Container(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(14),

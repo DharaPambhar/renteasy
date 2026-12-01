@@ -1,12 +1,22 @@
 
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 
 class addproperty extends StatefulWidget {
-  const addproperty({super.key});
+  final String? propertyId;
+
+  const addproperty({
+    super.key,
+    this.propertyId,
+  });
 
   @override
   State<addproperty> createState() => _addpropertyState();
 }
+
+  @override
+  State<addproperty> createState() => _addpropertyState();
 
 class _addpropertyState extends State<addproperty> {
   final _formKey = GlobalKey<FormState>();
@@ -37,6 +47,78 @@ class _addpropertyState extends State<addproperty> {
   bool furnished = true;
   bool isLoading = false;
 
+  @override
+void initState() {
+  super.initState();
+
+  if (widget.propertyId != null) {
+    loadProperty();
+  }
+}
+
+Future<void> loadProperty() async {
+  setState(() {
+    isLoading = true;
+  });
+
+  try {
+    final user = FirebaseAuth.instance.currentUser;
+
+    final doc = await FirebaseFirestore.instance
+        .collection('properties')
+        .doc(widget.propertyId)
+        .get();
+
+    if (!doc.exists) {
+      throw Exception('Property not found');
+    }
+
+    final data = doc.data()!;
+
+    if (data['ownerId'] != user?.uid) {
+      throw Exception('You cannot edit this property');
+    }
+
+    propertyNameController.text =
+        data['propertyName']?.toString() ?? '';
+
+    locationController.text =
+        data['location']?.toString() ?? '';
+
+    rentController.text =
+        data['rent']?.toString() ?? '';
+
+    bedroomsController.text =
+        data['bedrooms']?.toString() ?? '';
+
+    bathroomsController.text =
+        data['bathrooms']?.toString() ?? '';
+
+    areaController.text =
+        data['area']?.toString() ?? '';
+
+    ratingController.text =
+        data['rating']?.toString() ?? '';
+
+    selectedStatus = data['status'] ?? 'Active';
+    selectedImage = data['image'] ?? 'property1';
+    furnished = data['furnished'] ?? true;
+
+  } catch (e) {
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Error loading property: $e')),
+      );
+    }
+  } finally {
+    if (mounted) {
+      setState(() {
+        isLoading = false;
+      });
+    }
+  }
+}
+
   String formatRent(String value) {
     final number = int.tryParse(value.replaceAll(',', ''));
 
@@ -54,29 +136,67 @@ class _addpropertyState extends State<addproperty> {
 
   // ================= ADD PROPERTY =================
 
-  Future<void> addProperty() async {
-    if (!_formKey.currentState!.validate()) {
-      return;
+  
+Future<void> addProperty() async {
+  if (!_formKey.currentState!.validate()) {
+    return;
+  }
+
+  final user = FirebaseAuth.instance.currentUser;
+
+  if (user == null) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Please login first'),
+      ),
+    );
+    return;
+  }
+
+  setState(() {
+    isLoading = true;
+  });
+
+  try {
+    final propertyData = {
+      'ownerId': user.uid,
+      'propertyName': propertyNameController.text.trim(),
+      'location': locationController.text.trim(),
+      'rent': int.parse(
+        rentController.text.replaceAll(',', ''),
+      ),
+      'bedrooms': int.parse(bedroomsController.text.trim()),
+      'bathrooms': int.parse(bathroomsController.text.trim()),
+      'area': int.parse(areaController.text.trim()),
+      'rating': double.tryParse(ratingController.text.trim()) ?? 0.0,
+      'status': selectedStatus,
+      'image': selectedImage,
+      'furnished': furnished,
+    };
+
+    if (widget.propertyId != null) {
+      await FirebaseFirestore.instance
+          .collection('properties')
+          .doc(widget.propertyId)
+          .update(propertyData);
+    } else {
+      await FirebaseFirestore.instance
+          .collection('properties')
+          .add({
+        ...propertyData,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
     }
-
-    setState(() {
-      isLoading = true;
-    });
-
-    // Local/static processing only.
-    // No Firebase or database is used.
-
-    await Future.delayed(const Duration(milliseconds: 500));
 
     if (!mounted) return;
 
-    setState(() {
-      isLoading = false;
-    });
-
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Property added successfully'),
+      SnackBar(
+        content: Text(
+          widget.propertyId != null
+              ? 'Property updated successfully!'
+              : 'Property added successfully!',
+        ),
       ),
     );
 
@@ -85,7 +205,24 @@ class _addpropertyState extends State<addproperty> {
     if (!mounted) return;
 
     Navigator.pop(context);
+
+  } catch (e) {
+    if (!mounted) return;
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Error saving property: $e'),
+      ),
+    );
+  } finally {
+    if (mounted) {
+      setState(() {
+        isLoading = false;
+      });
+    }
   }
+}
+
 
   @override
   void dispose() {
@@ -162,16 +299,19 @@ class _addpropertyState extends State<addproperty> {
             Navigator.pop(context);
           },
         ),
-        title: const Text(
-          'Add Property',
-          style: TextStyle(
-            color: Colors.black87,
-            fontSize: 21,
-            fontWeight: FontWeight.bold,
-          ),
-        ),
-        centerTitle: false,
+       title: Text(
+  widget.propertyId != null
+      ? 'Edit Property'
+      : 'Add Property',
+  style: const TextStyle(
+    color: Colors.black87,
+    fontSize: 21,
+    fontWeight: FontWeight.bold,
+  ),
+),
+centerTitle: false,
       ),
+      
 
       body: Form(
         key: _formKey,

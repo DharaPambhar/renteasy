@@ -1,5 +1,6 @@
-
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 
 import 'owner_dashboard.dart';
 import 'properties.dart';
@@ -23,50 +24,18 @@ class _rentalrequestsState extends State<rentalrequests> {
       TextEditingController();
 
   final List<String> _tabs = [
-    'All',
-    'Pending',
-    'Approved',
-    'Rejected',
-  ];
+  'All',
+  'Pending',
+  'Confirmed',
+  'Rejected',
+];
 
   // ============================================================
   // STATIC RENTAL REQUESTS
   // ============================================================
 
-  final List<Map<String, dynamic>> _requests = [
-    {
-      'requestId': 'request1',
-      'tenantName': 'Sarah Jenkins',
-      'profession': 'UX Designer',
-      'phone': '(555) 012-3456',
-      'status': 'Pending',
-      'verified': true,
-      'propertyName': 'The Aura - Luxury Loft',
-      'location': 'Downtown, NYC',
-      'rent': '₹4,250/mo',
-      'image': 'property1',
-      'requestDate': 'Nov 1, 2023',
-      'duration': '12 Months',
-      'occupants': '2 Adults',
-      'budget': '₹4,500',
-    },
-    {
-      'requestId': 'request2',
-      'tenantName': 'Mark Thompson',
-      'profession': 'Data Scientist',
-      'phone': '(555) 098-7654',
-      'status': 'Pending',
-      'verified': true,
-      'propertyName': 'The Aura - Penthouse B',
-      'location': 'Downtown, NYC',
-      'rent': '₹6,100/mo',
-      'image': 'property2',
-      'requestDate': 'Nov 15, 2023',
-      'duration': '12 Months',
-      'occupants': '2 Adults',
-      'budget': '₹6,500',
-    },
-  ];
+  final FirebaseFirestore _firestore =
+    FirebaseFirestore.instance;
 
   @override
   void dispose() {
@@ -165,26 +134,27 @@ class _rentalrequestsState extends State<rentalrequests> {
   // UPDATE REQUEST STATUS - STATIC ONLY
   // ============================================================
 
-  void _updateRequestStatus(
-    String requestId,
-    String newStatus,
-  ) {
-    final int index = _requests.indexWhere(
-      (request) => request['requestId'] == requestId,
-    );
-
-    if (index == -1) return;
-
-    setState(() {
-      _requests[index]['status'] = newStatus;
+  Future<void> _updateRequestStatus(
+  String requestId,
+  String newStatus,
+) async {
+  try {
+    await _firestore
+        .collection('booking')
+        .doc(requestId)
+        .update({
+      'status': newStatus,
     });
 
     _showMessage(
-      newStatus == 'Approved'
+      newStatus == 'Confirmed'
           ? 'Request approved successfully'
           : 'Request rejected successfully',
     );
+  } catch (e) {
+    _showMessage('Unable to update request: $e');
   }
+}
 
   // ============================================================
   // HEADER
@@ -345,10 +315,10 @@ class _rentalrequestsState extends State<rentalrequests> {
     Color textColor;
 
     switch (status.toLowerCase()) {
-      case 'approved':
-        backgroundColor = Colors.green.shade50;
-        textColor = Colors.green.shade700;
-        break;
+      case 'confirmed':
+  backgroundColor = Colors.green.shade50;
+  textColor = Colors.green.shade700;
+  break;
 
       case 'rejected':
         backgroundColor = Colors.red.shade50;
@@ -763,9 +733,9 @@ class _rentalrequestsState extends State<rentalrequests> {
             onPressed: isPending
                 ? () {
                     _updateRequestStatus(
-                      requestId,
-                      'Approved',
-                    );
+  requestId,
+  'Confirmed',
+);
                   }
                 : null,
             style: ElevatedButton.styleFrom(
@@ -918,7 +888,7 @@ class _rentalrequestsState extends State<rentalrequests> {
     } else if (_selectedTab == 1) {
       message = 'No pending rental requests.';
     } else if (_selectedTab == 2) {
-      message = 'No approved rental requests.';
+      message = 'No confirmed rental requests.';
     } else if (_selectedTab == 3) {
       message = 'No rejected rental requests.';
     } else {
@@ -964,25 +934,101 @@ class _rentalrequestsState extends State<rentalrequests> {
   // ============================================================
 
   Widget _buildRequestList() {
-    final List<Map<String, dynamic>> filteredRequests =
-        _requests.where((request) {
-      return _matchesTab(request) && _matchesSearch(request);
-    }).toList();
+  final user = FirebaseAuth.instance.currentUser;
 
-    if (filteredRequests.isEmpty) {
-      return _buildEmptyState();
-    }
-
-    return Column(
-      children: [
-        for (int i = 0; i < filteredRequests.length; i++) ...[
-          _buildRequestCard(filteredRequests[i]),
-          if (i != filteredRequests.length - 1)
-            const SizedBox(height: 16),
-        ],
-      ],
+  if (user == null) {
+    return const Center(
+      child: Text('Please login first'),
     );
   }
+
+  return StreamBuilder<QuerySnapshot>(
+    stream: _firestore
+        .collection('booking')
+        .where('ownerId', isEqualTo: user.uid)
+        .snapshots(),
+    builder: (context, snapshot) {
+      if (snapshot.hasError) {
+        return Center(
+          child: Text('Error: ${snapshot.error}'),
+        );
+      }
+
+      if (snapshot.connectionState ==
+          ConnectionState.waiting) {
+        return const Center(
+          child: CircularProgressIndicator(),
+        );
+      }
+
+      if (!snapshot.hasData ||
+          snapshot.data!.docs.isEmpty) {
+        return _buildEmptyState();
+      }
+
+      final List<Map<String, dynamic>> requests =
+          snapshot.data!.docs.map((doc) {
+        final data = doc.data() as Map<String, dynamic>;
+
+        final rent = data['rent'] ?? 0;
+
+        String requestDate = 'Not specified';
+
+        if (data['createdAt'] is Timestamp) {
+          final date =
+              (data['createdAt'] as Timestamp).toDate();
+
+          requestDate =
+              '${date.day}/${date.month}/${date.year}';
+        }
+
+        return {
+          'requestId': doc.id,
+          'tenantName':
+              data['customerName'] ?? 'Applicant',
+          'profession': data['profession'] ?? 'Tenant',
+          'phone': data['phone'] ?? '',
+          'status': data['status'] ?? 'Pending',
+          'verified': data['verified'] ?? false,
+          'propertyName':
+              data['propertyName'] ?? 'Property',
+          'location':
+              data['location'] ?? 'Not available',
+          'rent': '₹$rent/mo',
+          'image': data['image'] ?? 'property1',
+          'requestDate': requestDate,
+          'duration':
+              data['duration'] ?? 'Not specified',
+          'occupants':
+              data['occupants'] ?? 'Not specified',
+          'budget':
+              data['budget'] ?? 'Not specified',
+        };
+      }).toList();
+
+      final filteredRequests = requests.where((request) {
+        return _matchesTab(request) &&
+            _matchesSearch(request);
+      }).toList();
+
+      if (filteredRequests.isEmpty) {
+        return _buildEmptyState();
+      }
+
+      return Column(
+        children: [
+          for (int i = 0;
+              i < filteredRequests.length;
+              i++) ...[
+            _buildRequestCard(filteredRequests[i]),
+            if (i != filteredRequests.length - 1)
+              const SizedBox(height: 16),
+          ],
+        ],
+      );
+    },
+  );
+}
 
   // ============================================================
   // BOTTOM NAVIGATION

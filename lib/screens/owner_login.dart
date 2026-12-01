@@ -1,5 +1,6 @@
 
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 
 import 'owner_register.dart';
 import 'owner_dashboard.dart';
@@ -31,31 +32,62 @@ class _ownerloginState extends State<ownerlogin> {
   }
 
   // Static Owner Login
-  Future<void> _loginOwner() async {
-    if (!_formKey.currentState!.validate()) {
-      return;
-    }
 
-    setState(() {
-      _isLoading = true;
-    });
+Future<void> _loginOwner() async {
+  if (!_formKey.currentState!.validate()) {
+    return;
+  }
 
-    // Static loading effect
-    await Future.delayed(const Duration(milliseconds: 700));
+  setState(() {
+    _isLoading = true;
+  });
+
+  try {
+    // Firebase Login
+    await FirebaseAuth.instance.signInWithEmailAndPassword(
+      email: _emailController.text.trim(),
+      password: _passwordController.text.trim(),
+    );
 
     if (!mounted) return;
 
-    setState(() {
-      _isLoading = false;
-    });
-
+    // Open Dashboard after successful login
     Navigator.pushReplacement(
       context,
       MaterialPageRoute(
         builder: (context) => const ownerdashboard(),
       ),
     );
+
+  } on FirebaseAuthException catch (e) {
+    String message = 'Login failed';
+
+    if (e.code == 'user-not-found') {
+      message = 'No account found with this email';
+    } else if (e.code == 'wrong-password' ||
+        e.code == 'invalid-credential') {
+      message = 'Invalid email or password';
+    } else if (e.code == 'invalid-email') {
+      message = 'Invalid email address';
+    }
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+
+  } catch (e) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Error: $e')),
+    );
+
+  } finally {
+    if (mounted) {
+      setState(() {
+        _isLoading = false;
+      });
+    }
   }
+}
 
   Widget _buildLoginForm() {
     return Form(
